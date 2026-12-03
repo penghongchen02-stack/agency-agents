@@ -86,6 +86,50 @@ def fetch(src: str, out: str, max_markets: int, max_pages: int):
     print(f"done: {k} markets -> {out}", flush=True)
 
 
+def fetch_siblings(src: str, trades_path: str, out: str, meta_out: str, max_pages: int):
+    """The sample holds one market per game. Fetch the other side(s) of each game too, so
+    that results are not tilted by which side was sampled."""
+    have = {json.loads(l)["ticker"] for l in open(trades_path)}
+    rows = {}
+    for l in open(src):
+        r = json.loads(l)
+        if r["ticker"] in have:
+            rows[r["event_ticker"]] = r
+    done_ev = set()
+    try:
+        done_ev = {json.loads(l)["event_ticker"] for l in open(meta_out)}
+    except FileNotFoundError:
+        pass
+    client = KalshiClient(min_interval=0.26)
+    with open(out, "a") as fh, open(meta_out, "a") as mh:
+        for k, (ev, base) in enumerate(sorted(rows.items())):
+            if ev in done_ev:
+                continue
+            ms = client.get("/markets", event_ticker=ev, limit=100).get("markets", [])
+            for m in ms:
+                if m["ticker"] == base["ticker"] or m.get("result") not in ("yes", "no"):
+                    continue
+                trades, cur, pages = [], None, 0
+                while pages < max_pages:
+                    d = client.get("/markets/trades", ticker=m["ticker"], limit=1000, cursor=cur)
+                    pages += 1
+                    for t in d.get("trades", []):
+                        trades.append([round(_ts(t["created_time"]), 3), float(t["yes_price_dollars"]),
+                                       float(t["count_fp"]), 1 if t["taker_side"] == "yes" else 0])
+                    cur = d.get("cursor")
+                    if not cur or not d.get("trades"):
+                        break
+                trades.sort()
+                fh.write(json.dumps(dict(ticker=m["ticker"], truncated=bool(cur) and pages >= max_pages, trades=trades)) + "\n")
+                mh.write(json.dumps(dict(ticker=m["ticker"], event_ticker=ev, series=base["series"], result=m["result"],
+                                         close_ts=base["close_ts"], sched_ts=base.get("sched_ts"), candles=[])) + "\n")
+            mh.write(json.dumps(dict(ticker=None, event_ticker=ev)) + "\n")
+            if k % 50 == 0:
+                fh.flush(); mh.flush()
+                print(f"  events {k}/{len(rows)}", flush=True)
+    print("done siblings", flush=True)
+
+
 def maker_fee(price: float, rate: float) -> float:
     return math.ceil(rate * price * (1 - price) * 1e6 - 1e-9) / 1e6 if rate else 0.0
 
@@ -169,22 +213,22 @@ VARIANTS = [
     ("FAST bot: front of queue, hold at most 1", "tape-opt", dict(cap=1)),
     ("FAST bot: front of queue, buy side only", "tape-opt", dict(sides="buy")),
     ("FAST bot: front of queue, sell side only", "tape-opt", dict(sides="sell")),
-    ("join the best bid and ask, front of queue (best case)", "join-opt", {}),
-    ("join the best bid and ask, back of queue (worst case)", "join-pes", {}),
-    ("quote 1c inside the spread (first in line)", "inside", {}),
-    ("inside, only when spread is 4c or wider", "inside", dict(min_spread=0.04)),
-    ("inside, only when spread is 6c or wider", "inside", dict(min_spread=0.06)),
-    ("inside, prices 20-80c only", "inside", dict(lo=0.20, hi=0.80)),
-    ("inside, more than 3h before close (pre-game)", "inside", dict(window=(3, 1e9))),
-    ("inside, last 3h (in-game)", "inside", dict(window=(0, 3))),
-    ("inside, buy side only", "inside", dict(sides="buy")),
-    ("inside, sell side only", "inside", dict(sides="sell")),
-    ("inside, hold at most 1 contract", "inside", dict(cap=1)),
-    ("join front of queue, spread 2c or wider", "join-opt", dict(min_spread=0.02)),
-    ("join front of queue, pre-game only", "join-opt", dict(window=(3, 1e9))),
-    ("join front of queue, in-game only", "join-opt", dict(window=(0, 3))),
-    ("join front of queue, prices 20-80c only", "join-opt", dict(lo=0.20, hi=0.80)),
-    ("join back of queue, pre-game only", "join-pes", dict(window=(3, 1e9))),
+    ("SLOW bot: join the best bid and ask, front of queue (best case)", "join-opt", {}),
+    ("SLOW bot: join the best bid and ask, back of queue (worst case)", "join-pes", {}),
+    ("SLOW bot: quote 1c inside the spread (first in line)", "inside", {}),
+    ("SLOW bot: inside, only when spread is 4c or wider", "inside", dict(min_spread=0.04)),
+    ("SLOW bot: inside, only when spread is 6c or wider", "inside", dict(min_spread=0.06)),
+    ("SLOW bot: inside, prices 20-80c only", "inside", dict(lo=0.20, hi=0.80)),
+    ("SLOW bot: inside, more than 3h before close (pre-game)", "inside", dict(window=(3, 1e9))),
+    ("SLOW bot: inside, last 3h (in-game)", "inside", dict(window=(0, 3))),
+    ("SLOW bot: inside, buy side only", "inside", dict(sides="buy")),
+    ("SLOW bot: inside, sell side only", "inside", dict(sides="sell")),
+    ("SLOW bot: inside, hold at most 1 contract", "inside", dict(cap=1)),
+    ("SLOW bot: join front of queue, spread 2c or wider", "join-opt", dict(min_spread=0.02)),
+    ("SLOW bot: join front of queue, pre-game only", "join-opt", dict(window=(3, 1e9))),
+    ("SLOW bot: join front of queue, in-game only", "join-opt", dict(window=(0, 3))),
+    ("SLOW bot: join front of queue, prices 20-80c only", "join-opt", dict(lo=0.20, hi=0.80)),
+    ("SLOW bot: join back of queue, pre-game only", "join-pes", dict(window=(3, 1e9))),
 ]
 
 
@@ -216,10 +260,29 @@ def test(minute: str, trades_path: str, meta_path: str, out: str | None):
         r = json.loads(l)
         rows[r["ticker"]] = r
     tape = [json.loads(l) for l in open(trades_path)]
+    # the other side(s) of each game, so both sides of every game are quoted
+    complete = set()
+    try:
+        for l in open("data/sib_meta.jsonl"):
+            r = json.loads(l)
+            if r["ticker"] is None:
+                complete.add(r["event_ticker"])
+            else:
+                rows[r["ticker"]] = r
+        for l in open("data/trades_sib.jsonl"):
+            try:
+                tape.append(json.loads(l))
+            except json.JSONDecodeError:
+                pass                          # last line of a file still being written
+    except FileNotFoundError:
+        pass
+    if complete:
+        tape = [t for t in tape if t["ticker"] in rows and rows[t["ticker"]]["event_ticker"] in complete]
     tape = [t for t in tape if t["ticker"] in rows and t["trades"]]
     n_trades = sum(len(t["trades"]) for t in tape)
     lines = [f"# Market making on Kalshi sports, replayed on the real trade tape", "",
-             f"{len(tape):,} game markets, {n_trades:,} real trades, "
+             f"{len({rows[t['ticker']]['event_ticker'] for t in tape}):,} complete games (every side of each game), "
+             f"{len(tape):,} markets, {n_trades:,} real trades, "
              f"{sum(t['truncated'] for t in tape)} markets with only their most recent trades. "
              f"Bot quotes 1 contract per side each minute, holds at most {CAP}.", "",
              "| Strategy | Events | Fills | Profit per fill | Total profit | Return on money tied up | Events profitable | t | Verdict |",
@@ -269,8 +332,16 @@ def main():
     t.add_argument("--trades", default="data/trades.jsonl")
     t.add_argument("--meta", default="data/sports_2026_list.jsonl")
     t.add_argument("--out", default="results/market_making.md")
+    sb = sub.add_parser("siblings")
+    sb.add_argument("--src", default="data/minute.jsonl")
+    sb.add_argument("--trades", default="data/trades.jsonl")
+    sb.add_argument("--out", default="data/trades_sib.jsonl")
+    sb.add_argument("--meta-out", default="data/sib_meta.jsonl")
+    sb.add_argument("--max-pages", type=int, default=20)
     a = ap.parse_args()
-    if a.cmd == "fetch":
+    if a.cmd == "siblings":
+        fetch_siblings(a.src, a.trades, a.out, a.meta_out, a.max_pages)
+    elif a.cmd == "fetch":
         fetch(a.src, a.out, a.max_markets, a.max_pages)
     else:
         test(a.minute, a.trades, a.meta, a.out)
