@@ -38,12 +38,19 @@ def _row(result, candles, close_ts=10_000):
 
 def test_simulate_first_touch_and_no_lookahead():
     rule = Rule(lo=0.90, hi=0.97, max_spread=0.03)
-    t = simulate(_row("yes", [[1000, 0.5, 0.52, None, 0], [2000, 0.92, 0.94, None, 0], [3000, 0.95, 0.96, None, 0]]), rule)
+    t = simulate(_row("yes", [[1000, 0.5, 0.52, None, 20000], [2000, 0.92, 0.94, None, 0], [3000, 0.95, 0.96, None, 0]]), rule)
     assert t["ts"] == 2000 and t["win"] and abs(t["pnl"] - (1 - 0.94 - 0.07 * 0.94 * 0.06)) < 1e-9
     # A qualifying quote at/after the close must not be traded.
-    assert simulate(_row("yes", [[10_000, 0.92, 0.94, None, 0]]), rule) is None
-    lose = simulate(_row("no", [[2000, 0.92, 0.94, None, 0]]), rule)
+    assert simulate(_row("yes", [[10_000, 0.92, 0.94, None, 20000]]), rule) is None
+    lose = simulate(_row("no", [[2000, 0.92, 0.94, None, 20000]]), rule)
     assert not lose["win"] and lose["pnl"] < -0.94
+
+
+def test_simulate_volume_filter_is_point_in_time():
+    rule = Rule(lo=0.90, hi=0.97, max_spread=0.03)
+    # Volume arrives only after the qualifying quote: must not trade on the early one.
+    row = _row("yes", [[1000, 0.92, 0.94, None, 50], [2000, 0.5, 0.52, None, 50000], [3000, 0.93, 0.95, None, 0]])
+    assert simulate(row, rule)["ts"] == 3000
 
 
 def test_stats_clusters_by_event():

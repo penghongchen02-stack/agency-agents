@@ -13,9 +13,12 @@ import argparse
 import json
 import math
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .strategy import Rule, decide
+
+
+MIN_VOLUME = 10_000.0
 
 
 def ts(s: str) -> float:
@@ -34,11 +37,19 @@ def load(path: str) -> list[dict]:
     return rows
 
 
-def simulate(row: dict, rule: Rule) -> dict | None:
-    """First qualifying snapshot -> one trade held to settlement."""
-    for end_ts, bid, ask, _last, _vol in row["candles"]:
+def simulate(row: dict, rule: Rule, min_volume: float = MIN_VOLUME) -> dict | None:
+    """First qualifying snapshot -> one trade held to settlement.
+
+    The volume filter uses contracts traded *up to the snapshot*. Filtering on a
+    market's final volume would leak the outcome: upsets attract heavy trading.
+    """
+    cum = 0.0
+    for end_ts, bid, ask, _last, vol in row["candles"]:
         if end_ts >= row["close_ts"]:
             break
+        cum += vol or 0.0
+        if cum < min_volume:
+            continue
         sig = decide(rule, bid, ask, category=row.get("category"), series=row.get("series"),
                      hours_to_close=(row["sched_ts"] - end_ts) / 3600,
                      fee_multiplier=row.get("fee_multiplier") or 1.0)
@@ -105,7 +116,7 @@ def split_report(rows: list[dict], rule: Rule):
     print(fmt("second half (out-of-sample)", stats([t for t in trades if t["ts"] >= cut])))
     days = defaultdict(float)
     for t in trades:
-        days[datetime.utcfromtimestamp(t["ts"]).strftime("%m-%d")] += t["pnl"]
+        days[datetime.fromtimestamp(t["ts"], timezone.utc).strftime("%m-%d")] += t["pnl"]
     pos = sum(v > 0 for v in days.values())
     print(f"profitable days: {pos}/{len(days)}   worst day {min(days.values()):+.2f}  best day {max(days.values()):+.2f} (1 contract per trade, $)")
     return trades
