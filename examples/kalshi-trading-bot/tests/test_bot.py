@@ -1,0 +1,65 @@
+import json
+
+from kalshi_bot.backtest import simulate, stats
+from kalshi_bot.broker import PaperBroker
+from kalshi_bot.fees import taker_fee, taker_fee_per_contract
+from kalshi_bot.strategy import Rule, decide
+
+
+def test_fee_rounds_up_to_cent():
+    assert taker_fee(0.50, 1) == 0.02            # 0.0175 -> 2c
+    assert taker_fee(0.50, 100) == 1.75
+    assert abs(taker_fee_per_contract(0.9) - 0.0063) < 1e-9
+
+
+def test_decide_picks_favorite_side():
+    rule = Rule(lo=0.90, hi=0.97, max_spread=0.03)
+    assert decide(rule, 0.92, 0.94).side == "yes"
+    s = decide(rule, 0.05, 0.07)                 # NO costs 1 - 0.05 = 0.95
+    assert s.side == "no" and abs(s.price - 0.95) < 1e-9
+    assert decide(rule, 0.50, 0.52) is None      # no favorite
+    assert decide(rule, 0.88, 0.94) is None      # spread too wide
+    assert decide(rule, None, 0.94) is None
+    assert decide(rule, 0.0, 0.94) is None       # empty bid side
+
+
+def test_decide_filters():
+    rule = Rule(categories=("Sports",), exclude_series=("KXBAD",), max_hours_to_close=24)
+    assert decide(rule, 0.92, 0.94, category="Crypto") is None
+    assert decide(rule, 0.92, 0.94, category="Sports", series="KXBAD") is None
+    assert decide(rule, 0.92, 0.94, category="Sports", hours_to_close=48) is None
+    assert decide(rule, 0.92, 0.94, category="Sports", hours_to_close=2) is not None
+
+
+def _row(result, candles, close_ts=10_000):
+    return {"ticker": "T", "event_ticker": "E", "series": "S", "category": "Sports", "result": result,
+            "close_ts": close_ts, "sched_ts": close_ts, "fee_multiplier": 1, "candles": candles}
+
+
+def test_simulate_first_touch_and_no_lookahead():
+    rule = Rule(lo=0.90, hi=0.97, max_spread=0.03)
+    t = simulate(_row("yes", [[1000, 0.5, 0.52, None, 0], [2000, 0.92, 0.94, None, 0], [3000, 0.95, 0.96, None, 0]]), rule)
+    assert t["ts"] == 2000 and t["win"] and abs(t["pnl"] - (1 - 0.94 - 0.07 * 0.94 * 0.06)) < 1e-9
+    # A qualifying quote at/after the close must not be traded.
+    assert simulate(_row("yes", [[10_000, 0.92, 0.94, None, 0]]), rule) is None
+    lose = simulate(_row("no", [[2000, 0.92, 0.94, None, 0]]), rule)
+    assert not lose["win"] and lose["pnl"] < -0.94
+
+
+def test_stats_clusters_by_event():
+    trades = [{"event": "A", "pnl": 0.05, "win": True, "price": 0.94, "fee": 0.004},
+              {"event": "A", "pnl": 0.05, "win": True, "price": 0.94, "fee": 0.004},
+              {"event": "B", "pnl": -0.95, "win": False, "price": 0.94, "fee": 0.004}]
+    s = stats(trades)
+    assert s["n"] == 3 and s["events"] == 2 and s["se_c"] > 0
+
+
+def test_paper_broker_roundtrip(tmp_path):
+    path = str(tmp_path / "state.json")
+    b = PaperBroker(path, 100.0)
+    assert b.buy("T", "yes", 10, 0.94, {"event": "E"}) == 10
+    assert abs(b.cash - (100 - 9.4 - 0.04)) < 1e-9          # fee ceil(0.07*10*.94*.06)=4c
+    assert b.buy("U", "yes", 1000, 0.94, {"event": "E"}) == 0   # cannot afford
+    pnl = PaperBroker(path).settle("T", "yes")                 # state survives a restart
+    assert abs(pnl - (10 - 9.44)) < 1e-9
+    assert json.load(open(path))["positions"] == {}
