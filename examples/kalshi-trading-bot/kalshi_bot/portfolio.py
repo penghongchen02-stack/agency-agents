@@ -40,7 +40,13 @@ def entries(rows, side, category=None, lo=0.0, hi=1.0, t_from=0.0, t_to=9e18):
             if lo <= p <= hi:
                 # Second key is an arbitrary but fixed tie-break. Ordering same-hour entries by
                 # close time would leak outcomes (markets that close early often resolved YES).
-                out.append((t, zlib.crc32(r["ticker"].encode()), r["close_ts"], p, r["result"] == s,
+                if r["result"] == "open":
+                    # Not resolved yet: never settles in the run; valued at today's bid for our side.
+                    yb, ya = float(r.get("yes_bid") or 0), float(r.get("yes_ask") or 1)
+                    close_ts, win = float("inf"), (yb if s == "yes" else 1 - ya)
+                else:
+                    close_ts, win = r["close_ts"], r["result"] == s
+                out.append((t, zlib.crc32(r["ticker"].encode()), close_ts, p, win,
                             r.get("fee_multiplier") or 1.0))
             break
     out.sort()
@@ -51,7 +57,8 @@ def simulate(ents, cash=5000.0, stake=10.0, stake_pct=None):
     start = cash
     open_pos = []                  # (settle_ts, payout)
     locked = 0.0
-    stats = dict(trades=0, skipped=0, wins=0, staked=0.0, fees=0.0, low=cash, peak=cash, max_dd=0.0)
+    stats = dict(trades=0, skipped=0, wins=0, staked=0.0, fees=0.0, low=cash, peak=cash, max_dd=0.0,
+                 open_n=0, open_cost=0.0, open_value=0.0)
     monthly = defaultdict(lambda: [0, 0.0, 0.0])        # trades, staked, pnl
     for t, _tie, close_ts, p, win, mult in ents:
         while open_pos and open_pos[0][0] <= t:
@@ -71,10 +78,14 @@ def simulate(ents, cash=5000.0, stake=10.0, stake_pct=None):
             continue
         cash -= cost
         locked += cost
-        payout = float(n) if win else 0.0
+        unresolved = close_ts == float("inf")
+        payout = n * float(win)                   # win is True/False, or the mark price if unresolved
         heapq.heappush(open_pos, (close_ts, payout, cost))
         stats["trades"] += 1
-        stats["wins"] += win
+        stats["wins"] += (win is True)
+        stats["open_n"] += unresolved
+        stats["open_cost"] += cost if unresolved else 0.0
+        stats["open_value"] += payout if unresolved else 0.0
         stats["staked"] += cost
         stats["fees"] += cost - n * p
         stats["low"] = min(stats["low"], cash)
@@ -82,6 +93,7 @@ def simulate(ents, cash=5000.0, stake=10.0, stake_pct=None):
         m[0] += 1
         m[1] += cost
         m[2] += payout - cost
+    stats["cash_end"] = cash + sum(x[1] for x in open_pos if x[0] != float("inf"))
     cash += sum(x[1] for x in open_pos)
     stats.update(end=cash, pnl=cash - start, start=start)
     return stats, dict(sorted(monthly.items()))
@@ -94,7 +106,12 @@ def report(label, ents, **kw):
         return s
     print(f"\n{label}")
     print(f"  start ${s['start']:,.2f} -> end ${s['end']:,.2f}  ({s['pnl']:+,.2f}, {s['pnl'] / s['start'] * 100:+.1f}%)")
-    print(f"  trades {s['trades']:,} (won {s['wins'] / s['trades'] * 100:.1f}%), skipped for lack of cash {s['skipped']:,}")
+    resolved = s["trades"] - s["open_n"]
+    print(f"  trades {s['trades']:,}, resolved {resolved:,} (won {s['wins'] / max(resolved, 1) * 100:.1f}%), "
+          f"skipped for lack of cash {s['skipped']:,}")
+    if s["open_n"]:
+        print(f"  still open: {s['open_n']:,} positions, cost ${s['open_cost']:,.2f}, worth ${s['open_value']:,.2f} "
+              f"at today's bid; cash once resolved ones pay out ${s['cash_end']:,.2f}")
     print(f"  total staked ${s['staked']:,.0f}, fees paid ${s['fees']:,.2f}, return on stake {s['pnl'] / s['staked'] * 100:+.2f}%")
     print(f"  lowest cash ${s['low']:,.2f}, worst drop from peak ${s['max_dd']:,.2f}")
     for m, (n, st, pnl) in monthly.items():
