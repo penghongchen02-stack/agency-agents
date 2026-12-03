@@ -207,7 +207,7 @@ def main():
                           "loses" if s["t"] < -2 else "no edge")
         results.append((name, s, acc))
         print(f"{name:<48} n={s['n']:>6} roi={s['roi_pct']:+6.2f}% t={s['t']:+5.1f} end=${acc['end']:>9,.0f}", flush=True)
-    results.sort(key=lambda x: -x[2]["end"])
+    results.sort(key=lambda x: -x[1]["t"])  # by evidence, not by final balance (which a few longshot hits can inflate)
     months_all = sorted({m for _, _, acc in results for m in acc["months"]})
     cm = Counter(datetime.fromtimestamp(r["close_ts"], timezone.utc).strftime("%Y-%m") for r in rows)
     L = [f"# {a.title}", "",
