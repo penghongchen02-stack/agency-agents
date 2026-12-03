@@ -135,6 +135,197 @@ PLANS = {
 }
 
 
+# ---- general engine: plans that can also sell, switch and re-enter ------------
+OTHER = {"yes": "no", "no": "yes"}
+
+
+class Game:
+    """Account for one game. Buys at the ask, sells at the bid, taker fee both ways."""
+
+    def __init__(self, row):
+        self.row, self.pos, self.spent, self.cash_in, self.buys, self.mem = row, {"yes": 0.0, "no": 0.0}, 0.0, 0.0, 0, {}
+
+    def buy(self, side, dollars):
+        p = self.q[side]
+        self.pos[side] += dollars / (p + fee(p))
+        self.spent += dollars
+        self.buys += 1
+
+    def sell(self, side, frac=1.0):
+        n = self.pos[side] * frac
+        if n <= 0:
+            return 0.0
+        b = round(1 - self.q[OTHER[side]], 4)          # bid of this side
+        got = n * (b - fee(b))
+        self.pos[side] -= n
+        self.cash_in += got
+        return got
+
+    def result(self):
+        if not self.buys:
+            return None
+        return self.pos[self.row["result"]] + self.cash_in - self.spent, self.spent, self.buys
+
+
+def run(row, plan, start_band=(0.35, 0.65)):
+    g = Game(row)
+    started = False
+    for t, q in quotes(row):
+        g.q, g.hrs = q, (row["sched_ts"] - t) / 3600
+        if not started:
+            if not (start_band[0] <= q["yes"] <= start_band[1]):
+                continue
+            started = True
+            plan(g, True)
+        else:
+            plan(g, False)
+    return g.result()
+
+
+def leader(g):
+    return "yes" if g.q["yes"] >= g.q["no"] else "no"
+
+
+def p_flip_double(g, start):
+    """Both sides; back the leader at 60c; every time the lead flips, back the new leader with double."""
+    if start:
+        g.buy("yes", 1); g.buy("no", 1); g.mem.update(lead=None, stake=1.0); return
+    for side in ("yes", "no"):
+        if g.q[side] >= 0.60 and g.mem["lead"] != side and g.buys < 8:
+            if g.mem["lead"] is not None:
+                g.mem["stake"] *= 2
+            g.mem["lead"] = side
+            g.buy(side, g.mem["stake"])
+
+
+def p_flip_same(g, start):
+    """Both sides; every time the lead flips, back the new leader with the same $1."""
+    if start:
+        g.buy("yes", 1); g.buy("no", 1); g.mem["lead"] = None; return
+    for side in ("yes", "no"):
+        if g.q[side] >= 0.60 and g.mem["lead"] != side and g.buys < 10:
+            g.mem["lead"] = side
+            g.buy(side, 1)
+
+
+def p_cut_loser(th):
+    """Both sides; when a side falls to `th`, sell it and put the proceeds on the leader."""
+    def plan(g, start):
+        if start:
+            g.buy("yes", 1); g.buy("no", 1); return
+        for side in ("yes", "no"):
+            if g.pos[side] > 0 and 1 - g.q[OTHER[side]] <= th and not g.mem.get("cut"):
+                g.mem["cut"] = True
+                got = g.sell(side)
+                g.cash_in -= got                      # recycle: proceeds go straight onto the leader
+                p = g.q[OTHER[side]]
+                g.pos[OTHER[side]] += got / (p + fee(p))
+    return plan
+
+
+def p_bank_winner(th):
+    """Both sides; sell the leader when its bid reaches `th`, keep the loser as a free comeback ticket."""
+    def plan(g, start):
+        if start:
+            g.buy("yes", 1); g.buy("no", 1); return
+        for side in ("yes", "no"):
+            if g.pos[side] > 0 and 1 - g.q[OTHER[side]] >= th and not g.mem.get("banked"):
+                g.mem["banked"] = True
+                g.sell(side)
+    return plan
+
+
+def p_swing(gain):
+    """Both sides; sell each leg when its bid is `gain` above what you paid. Needs a lead change to win twice."""
+    def plan(g, start):
+        if start:
+            g.buy("yes", 1); g.buy("no", 1); g.mem.update(yes=g.q["yes"], no=g.q["no"]); return
+        for side in ("yes", "no"):
+            if g.pos[side] > 0 and 1 - g.q[OTHER[side]] >= g.mem[side] + gain:
+                g.sell(side)
+    return plan
+
+
+def p_buy_dip(g, start):
+    """Both sides; after the leader has reached 80c, add $2 when it dips back to 70c or lower (still leading)."""
+    if start:
+        g.buy("yes", 1); g.buy("no", 1); return
+    for side in ("yes", "no"):
+        if g.q[side] >= 0.80:
+            g.mem[side] = True
+        elif g.mem.get(side) and 0.55 <= g.q[side] <= 0.70 and not g.mem.get("dip"):
+            g.mem["dip"] = True
+            g.buy(side, 2)
+
+
+def p_late_close_game(g, start):
+    """Timing: stay out until the last hour; if still close (40-60c) buy both, then $2 on the leader at 75c."""
+    if start:
+        return
+    if not g.mem.get("in"):
+        if g.hrs < 1 and 0.40 <= g.q["yes"] <= 0.60:
+            g.mem["in"] = True
+            g.buy("yes", 1); g.buy("no", 1)
+        return
+    for side in ("yes", "no"):
+        if g.q[side] >= 0.75 and not g.mem.get("add"):
+            g.mem["add"] = True
+            g.buy(side, 2)
+
+
+def p_ride_leader(g, start):
+    """Stop-and-reverse: hold only the current leader. Enter at 60c, sell and switch if the other side reaches 60c."""
+    if start:
+        g.mem["lead"] = None; return
+    for side in ("yes", "no"):
+        if g.q[side] >= 0.60 and g.mem["lead"] != side and g.buys < 8:
+            if g.mem["lead"]:
+                g.sell(g.mem["lead"])
+            g.mem["lead"] = side
+            g.buy(side, 1)
+
+
+def p_trailing(g, start):
+    """Both sides + $2 on the leader at 70c, but bail out of that add if the leader drops back to 55c."""
+    if start:
+        g.buy("yes", 1); g.buy("no", 1); return
+    for side in ("yes", "no"):
+        if g.q[side] >= 0.70 and not g.mem.get("add"):
+            g.mem["add"] = side
+            g.mem["n"] = 2 / (g.q[side] + fee(g.q[side]))
+            g.buy(side, 2)
+        elif g.mem.get("add") == side and not g.mem.get("out") and 1 - g.q[OTHER[side]] <= 0.55:
+            g.mem["out"] = True
+            g.sell(side, g.mem["n"] / g.pos[side])
+
+
+def p_scale_with_price(g, start):
+    """Both sides; every 5 minutes top up the leader by $0.25 while it is between 55c and 92c."""
+    if start:
+        g.buy("yes", 1); g.buy("no", 1); g.mem["k"] = 0; return
+    g.mem["k"] += 1
+    side = leader(g)
+    if g.mem["k"] % 5 == 0 and 0.55 <= g.q[side] <= 0.92 and g.buys < 40:
+        g.buy(side, 0.25)
+
+
+ENGINE_PLANS = {
+    "M. flip: double the stake on each new leader": p_flip_double,
+    "N. flip: same $1 on each new leader": p_flip_same,
+    "O. cut the loser at 30c, move it to leader": p_cut_loser(0.30),
+    "P. cut the loser at 15c, move it to leader": p_cut_loser(0.15),
+    "Q. bank the leader at 85c, keep the loser": p_bank_winner(0.85),
+    "R. bank the leader at 70c, keep the loser": p_bank_winner(0.70),
+    "S. swing: sell each leg at +15c": p_swing(0.15),
+    "T. swing: sell each leg at +25c": p_swing(0.25),
+    "U. buy the leader's dip (80c -> 70c)": p_buy_dip,
+    "V. last hour only, close game, then leader": p_late_close_game,
+    "W. ride the leader, switch on a flip": p_ride_leader,
+    "X. add at 70c, bail if it falls to 55c": p_trailing,
+    "Y. drip $0.25 on the leader every 5 min": p_scale_with_price,
+}
+
+
 def summarize(res):
     n = len(res)
     pnl = [r[0] for r in res]
@@ -168,13 +359,21 @@ def test(path: str):
     for name, kw in PLANS.items():
         out = [(r["close_ts"], play(r, **kw)) for r in rows]
         res = [x for _, x in out if x]
-        if len(res) < 30:
-            continue
-        n, mean, se, roi, nb = summarize(res)
-        a = summarize([x for t, x in out if x and t < cut])
-        b = summarize([x for t, x in out if x and t >= cut])
-        print(f"  {name:<46} games={n:>5} buys/game={nb:4.1f} pnl=${mean:+.3f} ±{se:.3f} "
-              f"t={mean / se:+5.1f} roi={roi:+6.2f}%  halves {a[3]:+6.2f}% / {b[3]:+6.2f}%")
+        report(name, out, cut)
+    for name, plan in ENGINE_PLANS.items():
+        report(name, [(r["close_ts"], run(r, plan)) for r in rows], cut)
+
+
+def report(name, out, cut):
+    res = [x for _, x in out if x]
+    if len(res) < 30:
+        print(f"  {name:<46} too few games ({len(res)})")
+        return
+    n, mean, se, roi, nb = summarize(res)
+    a = summarize([x for t, x in out if x and t < cut])
+    b = summarize([x for t, x in out if x and t >= cut])
+    print(f"  {name:<46} games={n:>5} buys/game={nb:4.1f} pnl=${mean:+.3f} ±{se:.3f} "
+          f"t={mean / se:+5.1f} roi={roi:+6.2f}%  halves {a[3]:+6.2f}% / {b[3]:+6.2f}%")
 
 
 if __name__ == "__main__":
