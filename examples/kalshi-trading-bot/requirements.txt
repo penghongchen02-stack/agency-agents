@@ -1,0 +1,3 @@
+requests>=2.31
+cryptography>=42   # only needed for --live (request signing)
+pytest>=8          # tests

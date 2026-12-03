@@ -1,7 +1,15 @@
-"""The rule the bot trades. Tuned on real settled-market data (see README)."""
+"""The rule the bot trades.
+
+Of ~40 strategy variants tested in `kalshi_bot.lab`, none showed an edge across
+all markets. The one lead worth forward-testing is below: weather favorites at
+90-98c with a 1c spread (+4.4c/contract on 100 trades over 31 events, positive
+in both halves of the sample). That is a small sample found after many tests,
+so treat it as a hypothesis to paper trade, not as proof of profit.
+"""
 from .strategy import Rule
 
-RULE = Rule()
+RULE = Rule(lo=0.90, hi=0.98, max_spread=0.01, categories=("Climate and Weather",),
+            name="weather favorite 90-98c, 1c spread")
 
 # Risk limits (dollars unless noted).
 LIMITS = {

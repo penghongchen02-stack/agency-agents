@@ -14,6 +14,7 @@ import requests
 
 PROD_URL = "https://api.elections.kalshi.com/trade-api/v2"
 DEMO_URL = "https://demo-api.kalshi.co/trade-api/v2"
+RETRIES = 12   # rate limits (429) and 5xx back off exponentially, capped at 30s
 
 
 class KalshiError(RuntimeError):
@@ -73,7 +74,7 @@ class KalshiClient:
     # ---- transport ------------------------------------------------------
     def _request(self, method: str, path: str, params=None, body=None, auth=False) -> dict:
         url = self.base_url + path
-        for attempt in range(7):
+        for attempt in range(RETRIES):
             wait = self.min_interval - (time.monotonic() - self._last_call)
             if wait > 0:
                 time.sleep(wait)
@@ -84,14 +85,14 @@ class KalshiClient:
                 )
             except requests.RequestException as exc:
                 # Never blindly resend an order: the first attempt may have landed.
-                if method != "GET" or attempt == 6:
+                if method != "GET" or attempt == RETRIES - 1:
                     raise KalshiError(f"{method} {path}: {exc}") from exc
                 time.sleep(min(2**attempt, 20))
                 continue
             finally:
                 self._last_call = time.monotonic()
             if resp.status_code == 429 or (resp.status_code >= 500 and method == "GET"):
-                time.sleep(min(0.5 * 2**attempt, 20))
+                time.sleep(min(0.5 * 2**attempt, 30))
                 continue
             if resp.status_code >= 400:
                 raise KalshiError(f"{method} {path} -> {resp.status_code}: {resp.text[:300]}")
