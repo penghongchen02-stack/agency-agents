@@ -14,7 +14,7 @@ import requests
 
 PROD_URL = "https://api.elections.kalshi.com/trade-api/v2"
 DEMO_URL = "https://demo-api.kalshi.co/trade-api/v2"
-RETRIES = 12   # rate limits (429) and 5xx back off exponentially, capped at 30s
+RETRIES = 40   # rate limits (429) and 5xx back off exponentially, capped at 30s
 
 
 class KalshiError(RuntimeError):
@@ -91,7 +91,12 @@ class KalshiClient:
                 continue
             finally:
                 self._last_call = time.monotonic()
-            if resp.status_code == 429 or (resp.status_code >= 500 and method == "GET"):
+            if resp.status_code == 429:
+                # Token bucket (x-ratelimit-*): it refills within a few seconds, so a short
+                # fixed pause beats exponential backoff. Does not count against retries much.
+                time.sleep(0.35 + 0.15 * min(attempt, 10))
+                continue
+            if resp.status_code >= 500 and method == "GET":
                 time.sleep(min(0.5 * 2**attempt, 30))
                 continue
             if resp.status_code >= 400:

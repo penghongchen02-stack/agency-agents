@@ -57,7 +57,8 @@ def exit_or_settle(row, i, side, entry, take=None, stop=None):
 
 def trade(row, t, pnl, cost):
     return {"event": row["event_ticker"], "category": row.get("category") or "?", "ts": t,
-            "pnl": pnl, "price": cost, "fee": 0.0, "win": pnl > 0}
+            "pnl": pnl, "price": cost, "fee": 0.0, "win": pnl > 0,
+            "ticker": row.get("ticker"), "series": row.get("series"), "close_ts": row["close_ts"]}
 
 
 # ---- strategy families ------------------------------------------------------
