@@ -15,7 +15,7 @@ import os
 import time
 
 from .client import KalshiClient, KalshiError
-from .collect import KEEP, _iso, slim_candle
+from .collect import KEEP, _iso, sampled, slim_candle
 
 CHUNK = 4000 * 3600          # seconds of hourly candles per request
 
@@ -41,7 +41,7 @@ def candles_for(client, m, archived, since_ts, now):
     return uniq
 
 
-def collect(category, since, min_volume, out, shard=0, shards=1):
+def collect(category, since, min_volume, out, shard=0, shards=1, sample=1, settled_only=False):
     client = KalshiClient()
     since_ts, now = int(_iso(since + "T00:00:00Z")), int(time.time())
     series = sorted(s["ticker"] for s in client.get("/series", category=category).get("series") or [])
@@ -55,8 +55,12 @@ def collect(category, since, min_volume, out, shard=0, shards=1):
         for n, st in enumerate(series):
             try:
                 info = client.series(st)
-                found = [(m, False) for m in client.markets(series_ticker=st, mve_filter="exclude")]
-                found += [(m, True) for m in client.paginate("/historical/markets", "markets", series_ticker=st, limit=1000)]
+                found = [(m, False) for m in client.markets(series_ticker=st, mve_filter="exclude",
+                                                            status="settled" if settled_only else None)]
+                for m in client.paginate("/historical/markets", "markets", series_ticker=st, limit=1000):
+                    if _iso(m["close_time"]) < since_ts - 30 * 86400:
+                        break                      # archive pages run newest to oldest
+                    found.append((m, True))
             except KalshiError as exc:
                 print(f"  {st}: {exc}", flush=True)
                 continue
@@ -64,6 +68,8 @@ def collect(category, since, min_volume, out, shard=0, shards=1):
                 settled = m.get("result") in ("yes", "no")
                 is_open = m.get("status") == "active"
                 if m["ticker"] in done or not (settled or is_open) or float(m.get("volume_fp") or 0) < min_volume:
+                    continue
+                if (settled_only and not settled) or not sampled(m["event_ticker"], sample):
                     continue
                 if settled and _iso(m["close_time"]) < since_ts:
                     continue
@@ -94,5 +100,8 @@ if __name__ == "__main__":
     ap.add_argument("--out", default=None)
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--shards", type=int, default=1, help="split the series list for parallel runs")
+    ap.add_argument("--sample", type=int, default=1, help="keep 1 in N events (deterministic)")
+    ap.add_argument("--settled-only", action="store_true")
     a = ap.parse_args()
-    collect(a.category, a.since, a.min_volume, a.out or f"data/cat_{a.category.lower()}_{a.shard}.jsonl", a.shard, a.shards)
+    collect(a.category, a.since, a.min_volume, a.out or f"data/cat_{a.category.lower()}_{a.shard}.jsonl", a.shard,
+            a.shards, a.sample, a.settled_only)
