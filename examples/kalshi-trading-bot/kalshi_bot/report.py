@@ -46,7 +46,8 @@ def annotate(rows, meta):
         m = meta.get(r["series"], {})
         tags = r.get("tags") or m.get("tags") or []
         r["sport"] = tags[0] if tags else "Other"
-        r["mtype"] = market_type(r["series"], r.get("series_title") or m.get("title") or "")
+        r["league"] = r.get("series_title") or m.get("title") or r["series"]
+        r["mtype"] = market_type(r["series"], r["league"])
 
 
 def pick(side, lo, hi, where=None, hours=None):
@@ -76,34 +77,49 @@ def pick(side, lo, hi, where=None, hours=None):
     return strat
 
 
-def catalogue(rows):
-    cat = {}
+def plays(prefix, where, cat):
+    """The full playbook for one specialty (a sport, a market type inside a sport, or a league)."""
     for side in ("yes", "no"):
         for lo, hi in BANDS:
-            cat[f"Buy {side.upper()} priced {int(lo * 100)}-{int(hi * 100)}c"] = pick(side, lo, hi)
-    cat["Buy YES on everything"] = pick("yes", 0.02, 0.99)
-    cat["Buy NO on everything"] = pick("no", 0.02, 0.99)
-    cat["Buy the favorite (any price)"] = pick("favorite", 0.50, 0.99)
-    cat["Buy the underdog (any price)"] = pick("underdog", 0.02, 0.50)
-    sports = [s for s, _ in Counter(r["sport"] for r in rows).most_common(9)]
-    for sp in sports:
-        w = (lambda r, sp=sp: r["sport"] == sp)
-        cat[f"{sp}: favorite 65-99c"] = pick("favorite", 0.65, 0.99, w)
-        cat[f"{sp}: underdog 3-35c"] = pick("underdog", 0.03, 0.35, w)
-        cat[f"{sp}: close games 35-65c, buy NO"] = pick("no", 0.35, 0.65, w)
-        cat[f"{sp}: close games 35-65c, buy YES"] = pick("yes", 0.35, 0.65, w)
-        cat[f"{sp}: heavy favorite 90-99c"] = pick("favorite", 0.90, 0.99, w)
-    for mt in ("Game winner", "Spread", "Total", "Props / other", "Futures"):
-        w = (lambda r, mt=mt: r["mtype"] == mt)
-        cat[f"{mt}: buy NO"] = pick("no", 0.02, 0.99, w)
-        cat[f"{mt}: buy YES"] = pick("yes", 0.02, 0.99, w)
-        cat[f"{mt}: favorite 65-99c"] = pick("favorite", 0.65, 0.99, w)
-        cat[f"{mt}: underdog 3-35c"] = pick("underdog", 0.03, 0.35, w)
+            cat[f"{prefix} | {side.upper()} priced {int(lo * 100)}-{int(hi * 100)}c"] = pick(side, lo, hi, where)
+    cat[f"{prefix} | NO on everything"] = pick("no", 0.02, 0.99, where)
+    cat[f"{prefix} | YES on everything"] = pick("yes", 0.02, 0.99, where)
+    cat[f"{prefix} | favorite 65-99c"] = pick("favorite", 0.65, 0.99, where)
+    cat[f"{prefix} | heavy favorite 90-99c"] = pick("favorite", 0.90, 0.99, where)
+    cat[f"{prefix} | slight favorite 50-65c"] = pick("favorite", 0.50, 0.65, where)
+    cat[f"{prefix} | underdog 3-35c"] = pick("underdog", 0.03, 0.35, where)
+    cat[f"{prefix} | slight underdog 35-50c"] = pick("underdog", 0.35, 0.50, where)
     for label, hrs in (("under 2h to go", (0, 2)), ("2-24h to go", (2, 24)), ("over 24h to go", (24, 1e9))):
-        cat[f"Favorite 85-99c, {label}"] = pick("favorite", 0.85, 0.99, hours=hrs)
-        cat[f"Underdog 3-35c, {label}"] = pick("underdog", 0.03, 0.35, hours=hrs)
+        cat[f"{prefix} | favorite 85-99c, {label}"] = pick("favorite", 0.85, 0.99, where, hrs)
+
+
+def short_plays(prefix, where, cat):
+    cat[f"{prefix} | NO on everything"] = pick("no", 0.02, 0.99, where)
+    cat[f"{prefix} | YES on everything"] = pick("yes", 0.02, 0.99, where)
+    cat[f"{prefix} | favorite 65-99c"] = pick("favorite", 0.65, 0.99, where)
+    cat[f"{prefix} | heavy favorite 90-99c"] = pick("favorite", 0.90, 0.99, where)
+    cat[f"{prefix} | underdog 3-35c"] = pick("underdog", 0.03, 0.35, where)
+    cat[f"{prefix} | close 35-65c, buy NO"] = pick("no", 0.35, 0.65, where)
+    cat[f"{prefix} | close 35-65c, buy YES"] = pick("yes", 0.35, 0.65, where)
+
+
+def catalogue(rows, min_markets=300):
+    """Specialist bots: each one trades a single sport, a single market type within a
+    sport, or a single league, with one rule. Plus generalist bots for comparison."""
+    cat = {}
+    plays("ALL SPORTS", None, cat)
     for name, strat in STRATEGIES.items():
-        cat[f"Lab: {name}"] = strat
+        cat[f"ALL SPORTS | lab: {name}"] = strat
+    for sp, n in Counter(r["sport"] for r in rows).most_common():
+        if n < min_markets:
+            continue
+        plays(f"{sp} bot", (lambda r, sp=sp: r["sport"] == sp), cat)
+    for (sp, mt), n in Counter((r["sport"], r["mtype"]) for r in rows).most_common():
+        if n >= min_markets:
+            short_plays(f"{sp} / {mt} bot", (lambda r, sp=sp, mt=mt: r["sport"] == sp and r["mtype"] == mt), cat)
+    for (st, title), n in Counter((r["series"], r["league"]) for r in rows).most_common(60):
+        if n >= min_markets:
+            short_plays(f"League: {title} bot", (lambda r, st=st: r["series"] == st), cat)
     return cat
 
 
@@ -181,6 +197,14 @@ def main():
             continue
         s = stats(trades)
         acc = account(trades, a.cash, a.risk)
+        ms = [d["pnl"] for d in acc["months"].values() if d["trades"]]
+        acc["months_up"], acc["months_traded"] = sum(x > 0 for x in ms), len(ms)
+        cut = sorted(t["ts"] for t in trades)[len(trades) * 2 // 3]
+        early, late = stats([t for t in trades if t["ts"] < cut]), stats([t for t in trades if t["ts"] >= cut])
+        acc["early"], acc["late"] = early.get("roi_pct", 0.0), late.get("roi_pct", 0.0)
+        acc["verdict"] = ("WORKS" if s["t"] > 2 and s["n"] >= 150 and s["events"] >= 60 and acc["early"] > 0 and acc["late"] > 0
+                          and acc["months_up"] * 3 >= acc["months_traded"] * 2 else
+                          "loses" if s["t"] < -2 else "no edge")
         results.append((name, s, acc))
         print(f"{name:<48} n={s['n']:>6} roi={s['roi_pct']:+6.2f}% t={s['t']:+5.1f} end=${acc['end']:>9,.0f}", flush=True)
     results.sort(key=lambda x: -x[2]["end"])
@@ -192,12 +216,18 @@ def main():
          "displayed ask plus Kalshi's taker fee, held to settlement unless the strategy says otherwise.", "",
          "Markets per month: " + ", ".join(f"{m} {cm[m]:,}" for m in sorted(cm)), "",
          "## Ranking", "",
-         "| # | Strategy | Trades available | Win rate | Per contract | Return on stake | t | Final balance |",
-         "|---|---|---|---|---|---|---|---|"]
+         "| # | Bot (specialty and rule) | Trades available | Win rate | Return on stake | t | First 2/3 | Last 1/3 "
+         "| Months up | Final balance | Verdict |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     for i, (name, s, acc) in enumerate(results, 1):
-        L.append(f"| {i} | {name} | {s['n']:,} | {s['win'] * 100:.1f}% | {s['pnl_c']:+.2f}c | {s['roi_pct']:+.2f}% | "
-                 f"{s['t']:+.1f} | ${acc['end']:,.0f} |")
-    L += ["", "`t` above +2 with a profit in most months would suggest a real edge; between -2 and +2 is noise.", "",
+        L.append(f"| {i} | {name} | {s['n']:,} | {s['win'] * 100:.1f}% | {s['roi_pct']:+.2f}% | {s['t']:+.1f} | "
+                 f"{acc['early']:+.1f}% | {acc['late']:+.1f}% | {acc['months_up']}/{acc['months_traded']} | "
+                 f"${acc['end']:,.0f} | {acc['verdict']} |")
+    works = [r for r in results if r[2]["verdict"] == "WORKS"]
+    L += ["", f"**{len(works)} of {len(results)} bots pass** (150+ trades over 60+ events, significant overall, profitable in both the first two "
+          "thirds and the last third of their trades, and up in at least two months out of three). "
+          f"With {len(results)} bots tested, about {len(results) * 0.023:.0f} would look significant by luck alone, "
+          "which is why the split-period and monthly checks matter more than the final balance.", "",
           "## Month by month", ""]
     for name, s, acc in results:
         sp, ty, se, hold = describe(acc["taken"], by_ticker)
