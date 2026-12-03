@@ -60,13 +60,18 @@ def do_list(category, since, min_volume, out):
     print(f"done: {n} markets listed -> {out}")
 
 
-def do_fetch(listing, out, max_markets, since, seed=7):
+def do_fetch(listing, out, max_markets, since, seed=7, tag=None, exclude=None):
     client = KalshiClient(min_interval=0.26)
     since_ts, now = int(_iso(since + "T00:00:00Z")), int(time.time())
     rows = {}
     for l in open(listing):
         r = json.loads(l)
+        if tag and tag not in (r.get("tags") or []):
+            continue
         rows[r["ticker"]] = r
+    if exclude:                                                  # fresh markets only: drop whole events seen before
+        seen_events = {json.loads(l)["event_ticker"] for l in open(exclude)}
+        rows = {t: r for t, r in rows.items() if r["event_ticker"] not in seen_events}
     by_month = defaultdict(lambda: defaultdict(list))            # month -> event -> markets
     for r in rows.values():
         by_month[r["close_time"][:7]][r["event_ticker"]].append(r)
@@ -114,9 +119,13 @@ if __name__ == "__main__":
     ap.add_argument("--since", default="2026-01-01")
     ap.add_argument("--min-volume", type=float, default=10000)
     ap.add_argument("--max-markets", type=int, default=30000)
+    ap.add_argument("--tag", help="fetch: only series with this tag, e.g. Football")
+    ap.add_argument("--exclude", help="fetch: skip events already present in this data file (out-of-sample draw)")
+    ap.add_argument("--out", help="fetch: output file")
+    ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
     base = f"data/{a.category.lower().replace(' ', '_')}_2026"
     if a.cmd == "list":
         do_list(a.category, a.since, a.min_volume, base + "_list.jsonl")
     else:
-        do_fetch(base + "_list.jsonl", base + ".jsonl", a.max_markets, a.since)
+        do_fetch(base + "_list.jsonl", a.out or base + ".jsonl", a.max_markets, a.since, a.seed, a.tag, a.exclude)
