@@ -69,16 +69,19 @@ class LiveBroker(PaperBroker):
         self.state["cash"] = self._exchange_cash()
 
     def _exchange_cash(self) -> float:
-        return self.client.balance()["balance"] / 100.0
+        b = self.client.balance()
+        if "balance_dollars" in b:
+            return float(b["balance_dollars"])
+        return b["balance"] / 100.0          # legacy shape: integer cents
 
     def buy(self, ticker: str, side: str, count: int, price: float, meta: dict) -> int:
         fee = taker_fee(price, count, meta.get("fee_multiplier") or 1.0)
         if count <= 0 or count * price + fee > self.cash:
             return 0
         # Fill-or-kill at our limit: we either get the backtested price or nothing.
-        resp = self.client.create_order(ticker, side, count, round(price * 100), str(uuid.uuid4()))
-        order = resp.get("order", {})
-        filled = int(float(order.get("fill_count_fp") or order.get("fill_count") or 0))
+        resp = self.client.create_order(ticker, side, count, price, str(uuid.uuid4()))
+        order = resp.get("order") or resp
+        filled = int(float(order.get("fill_count") or 0))
         if filled <= 0:
             return 0
         fee = taker_fee(price, filled, meta.get("fee_multiplier") or 1.0)

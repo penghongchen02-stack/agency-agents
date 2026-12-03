@@ -2,14 +2,20 @@ import json
 
 from kalshi_bot.backtest import simulate, stats
 from kalshi_bot.broker import PaperBroker
-from kalshi_bot.fees import taker_fee, taker_fee_per_contract
+from kalshi_bot.fees import buy_cost, sell_proceeds, taker_fee, taker_fee_per_contract
 from kalshi_bot.strategy import Rule, decide
 
 
-def test_fee_rounds_up_to_cent():
-    assert taker_fee(0.50, 1) == 0.02            # 0.0175 -> 2c
-    assert taker_fee(0.50, 100) == 1.75
-    assert abs(taker_fee_per_contract(0.9) - 0.0063) < 1e-9
+def test_fee_matches_kalshi_docs_example():
+    # docs.kalshi.com fee_rounding: 1 contract at $0.055 -> model fee $0.00363825,
+    # trade fee $0.003639; an FCM (1c) account is debited $0.06, a direct one $0.0587.
+    assert abs(taker_fee_per_contract(0.055) - 0.00363825) < 1e-12
+    assert buy_cost(0.055, 1, precision=0.01) == 0.06
+    assert buy_cost(0.055, 1) == 0.0587
+    assert buy_cost(0.50, 100) == 51.75                    # 50 + 0.07*100*.25
+    assert sell_proceeds(0.50, 100) == 48.25
+    assert abs(taker_fee(0.50, 1) - 0.0175) < 1e-9         # direct members: no cent round-up
+    assert abs(taker_fee(0.50, 1, precision=0.01) - 0.02) < 1e-9
 
 
 def test_decide_picks_favorite_side():
@@ -65,8 +71,8 @@ def test_paper_broker_roundtrip(tmp_path):
     path = str(tmp_path / "state.json")
     b = PaperBroker(path, 100.0)
     assert b.buy("T", "yes", 10, 0.94, {"event": "E"}) == 10
-    assert abs(b.cash - (100 - 9.4 - 0.04)) < 1e-9          # fee ceil(0.07*10*.94*.06)=4c
+    assert abs(b.cash - (100 - 9.4395)) < 1e-9             # 9.4 + fee 0.03948 -> $0.0001 grid
     assert b.buy("U", "yes", 1000, 0.94, {"event": "E"}) == 0   # cannot afford
     pnl = PaperBroker(path).settle("T", "yes")                 # state survives a restart
-    assert abs(pnl - (10 - 9.44)) < 1e-9
+    assert abs(pnl - (10 - 9.4395)) < 1e-9
     assert json.load(open(path))["positions"] == {}

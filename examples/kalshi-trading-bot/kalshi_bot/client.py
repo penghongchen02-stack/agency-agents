@@ -150,17 +150,21 @@ class KalshiClient:
     def positions(self) -> dict:
         return self._request("GET", "/portfolio/positions", auth=True)
 
-    def create_order(self, ticker: str, side: str, count: int, price_cents: int,
+    def create_order(self, ticker: str, side: str, count: float, price: float,
                      client_order_id: str, time_in_force: str = "fill_or_kill") -> dict:
-        """Buy `count` contracts of `side` ('yes'/'no') at a limit of price_cents."""
+        """Buy `count` contracts of `side` ('yes'/'no') at a limit of `price` dollars.
+
+        Uses Create Order V2 (POST /portfolio/events/orders), which quotes everything
+        from the YES side: buying YES is a `bid`; buying NO at p is an `ask` at 1 - p.
+        """
+        yes_price = price if side == "yes" else 1.0 - price
         body = {
             "ticker": ticker,
-            "action": "buy",
-            "side": side,
-            "count": count,
-            "type": "limit",
-            f"{side}_price": price_cents,
+            "side": "bid" if side == "yes" else "ask",
+            "count": f"{count:.2f}",
+            "price": f"{yes_price:.4f}",
             "client_order_id": client_order_id,
             "time_in_force": time_in_force,
+            "self_trade_prevention_type": "taker_at_cross",
         }
-        return self._request("POST", "/portfolio/orders", body=body, auth=True)
+        return self._request("POST", "/portfolio/events/orders", body=body, auth=True)
