@@ -121,7 +121,7 @@ def prob(fc, lo, hi, bias, sigma):
 
 
 def quote_at(row, ts):
-    """First hourly quote at or after ts and before close, with at least 1,000 contracts traded by then."""
+    """First hourly quote at or after ts and before close, with at least 10,000 contracts traded by then."""
     cum = 0.0
     for t, bid, ask, _last, vol in row["candles"]:
         cum += vol or 0.0
@@ -130,7 +130,7 @@ def quote_at(row, ts):
         if t >= ts:
             if t > ts + 6 * 3600:
                 return None
-            if bid is None or ask is None or not (0 <= bid < ask <= 1) or cum < 1000:
+            if bid is None or ask is None or not (0 <= bid < ask <= 1) or cum < 10000:   # the data only holds markets that ended above 10,000, so require it up front
                 continue
             return t, bid, ask
     return None
