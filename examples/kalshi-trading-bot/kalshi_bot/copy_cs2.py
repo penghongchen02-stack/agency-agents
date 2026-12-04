@@ -1,7 +1,7 @@
 """Copy a winning Polymarket trader on Kalshi (Counter-Strike).
 
     python -m kalshi_bot.copy_cs2 fetch     # Kalshi trade tape for the matches he traded
-    python -m kalshi_bot.copy_cs2 test      # buy on Kalshi what he just bought on Polymarket
+    python -m kalshi_bot.copy_cs2 test [start end out]   # buy on Kalshi what he just bought on Polymarket
 
 aaaa298 only hits orders, only Counter-Strike, and made about $240K in a week. Kalshi lists
 the same matches and maps. Test: each time he buys a team, we buy the same team on Kalshi
@@ -124,7 +124,8 @@ def stat(per):
     return mu / (sd / math.sqrt(n)) if sd else 0.0
 
 
-def test():
+def test(start="2026-01-01", end="2027-01-01", out="results/copy_cs2.md"):
+    lo, hi = (datetime.fromisoformat(d).replace(tzinfo=timezone.utc).timestamp() for d in (start, end))
     links = {json.loads(l)["slug"]: json.loads(l)["kalshi"] for l in open(MKTS)}
     tape = {}
     for l in open(TAPE):
@@ -138,10 +139,10 @@ def test():
         return q[tk][i] if i >= 0 and ts - q[tk][i][0] <= 120 else None
 
     fills = [json.loads(l) for l in open(SRC)]
-    fills = [f for f in fills if f["side"] == "BUY" and f["slug"] in links]
+    fills = [f for f in fills if f["side"] == "BUY" and f["slug"] in links and lo <= f["timestamp"] < hi]
     fills.sort(key=lambda f: f["timestamp"])
     L = ["# Copying aaaa298 (Counter-Strike) on Kalshi", "",
-         f"{len(fills):,} of his buys in {len({f['slug'] for f in fills})} markets that Kalshi also listed, 27 Nov - 4 Dec.", "",
+         f"{len(fills):,} of his buys in {len({f['slug'] for f in fills})} markets that Kalshi also listed, {start} to {end}.", "",
          "| Copy | Delay | Trades | Win rate | Avg price paid | Profit per trade | Return | Matches profitable | t | Verdict |",
          "|---|---|---|---|---|---|---|---|---|---|"]
     bands = [("all his buys", 0, 1e9, 0, 1), ("his big buys ($500+)", 500, 1e9, 0, 1), ("his buys under 50c", 0, 1e9, 0, 0.5),
@@ -190,8 +191,8 @@ def test():
     L += ["", f"His own buys in these markets, held to the end at his Polymarket prices: ${pnl:,.0f} on ${cost:,.0f} "
               f"({pnl / cost * 100:+.2f}%), t {stat(list(per.values())):+.1f} over {len(per)} matches."]
     print(L[-1])
-    open("results/copy_cs2.md", "w").write("\n".join(L) + "\n")
+    open(out, "w").write("\n".join(L) + "\n")
 
 
 if __name__ == "__main__":
-    {"fetch": fetch, "test": test}[sys.argv[1]]()
+    {"fetch": fetch, "test": test}[sys.argv[1]](*sys.argv[2:])
