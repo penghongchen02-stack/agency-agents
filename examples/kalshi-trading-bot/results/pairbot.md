@@ -72,3 +72,20 @@ Fair price = chance Bitcoin finishes the window above its start, from the Binanc
 | CHECK | 6c | 3s | front | 10,124 | $21,855 | $-596 | -2.73% | -1.1 | 75.9c | 7% |
 | tune | 6c | 3s | back | 9,833 | $20,428 | $-2,457 | -12.03% | -4.6 | 80.3c | 7% |
 | CHECK | 6c | 3s | back | 9,620 | $20,559 | $-714 | -3.47% | -1.3 | 75.3c | 6% |
+
+## Copy 3: sit under the market, but pull the bid when Bitcoin moves
+
+| Sample | Under market | Under fair | Bitcoin delay | Queue | Fills | Spent | Profit | Return | t | Pair cost | Their fills we also got |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| tune | 1c | 3c | 1s | front | 11,580 | $25,708 | $-835 | -3.25% | -1.5 | 82.4c | 12% |
+| CHECK | 1c | 3c | 1s | front | 12,651 | $30,710 | $1,172 | +3.82% | +2.1 | 82.0c | 11% |
+| tune | 1c | 3c | 1s | back | 9,884 | $21,247 | $-1,324 | -6.23% | -2.5 | 80.8c | 10% |
+| CHECK | 1c | 3c | 1s | back | 10,923 | $25,668 | $796 | +3.10% | +1.4 | 80.1c | 11% |
+| tune | 1c | 3c | 2s | front | 11,864 | $26,450 | $-1,433 | -5.42% | -2.7 | 84.0c | 11% |
+| CHECK | 1c | 3c | 2s | front | 11,423 | $27,424 | $433 | +1.58% | +0.8 | 80.4c | 10% |
+| tune | 2c | 3c | 2s | back | 9,814 | $20,089 | $-1,812 | -9.02% | -3.6 | 81.4c | 10% |
+| CHECK | 2c | 3c | 2s | back | 9,488 | $21,376 | $191 | +0.89% | +0.4 | 77.5c | 10% |
+| tune | 1c | 3c | 3s | front | 14,097 | $31,429 | $-2,043 | -6.50% | -3.9 | 88.1c | 14% |
+| CHECK | 1c | 3c | 3s | front | 12,711 | $30,888 | $-412 | -1.33% | -0.8 | 83.9c | 10% |
+| tune | 2c | 3c | 3s | back | 12,104 | $24,937 | $-2,340 | -9.38% | -4.6 | 86.3c | 11% |
+| CHECK | 2c | 3c | 3s | back | 10,870 | $24,550 | $-549 | -2.24% | -1.0 | 81.2c | 10% |
