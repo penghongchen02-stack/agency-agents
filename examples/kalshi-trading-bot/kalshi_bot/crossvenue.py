@@ -9,6 +9,10 @@ costs 95c and one of them must pay $1. That needs no prediction at all.
 Prices: Kalshi 1-minute bid/ask (data/minute.jsonl); Polymarket US 1-minute display prices
 (longPrice = ask of the first team, shortPrice = ask of the other team). Both taker fees are
 charged. A gap only counts if the Kalshi quote is at most 10 minutes old.
+
+Clock alignment matters. The two feeds label the same minute 60 seconds apart; compared
+naively, every score change looks like a 10-40c free gap for one minute. --shift 60 lines
+them up (it is the setting that minimises gaps, i.e. the honest one).
 """
 from __future__ import annotations
 
@@ -134,7 +138,7 @@ def fee(p, coef):
     return coef * p * (1 - p)
 
 
-def test(minute_path, out, pm_coef, max_stale=600):
+def test(minute_path, out, pm_coef, max_stale=600, shift=0):
     krows = {r["ticker"]: r for r in kalshi_games(minute_path)}
     L = ["# Kalshi vs Polymarket US: same game, two prices", ""]
     stats = Counter()
@@ -159,8 +163,8 @@ def test(minute_path, out, pm_coef, max_stale=600):
         for ts, lp, sp in h["history"]:
             if lp is None or sp is None or not (0 < lp < 1 and 0 < sp < 1) or ts >= r["close_ts"]:
                 continue
-            i = bisect.bisect_right(kt, ts) - 1
-            if i < 0 or ts - kt[i] > max_stale:
+            i = bisect.bisect_right(kt, ts + shift) - 1
+            if i < 0 or ts + shift - kt[i] > max_stale:
                 continue
             _t, bid, ask, _l, _v = r["candles"][i]
             if bid is None or ask is None or not (0 < bid < ask < 1):
@@ -224,11 +228,12 @@ def main():
     ap.add_argument("--end", default="2026-12-04")
     ap.add_argument("--pm-fee", type=float, default=PM_FEE * 0.3, help="Polymarket taker coefficient after rebate")
     ap.add_argument("--out", default="results/kalshi_vs_polymarket.md")
+    ap.add_argument("--shift", type=int, default=60, help="seconds to add to Polymarket timestamps before reading the Kalshi quote")
     a = ap.parse_args()
     if a.cmd == "match":
         match(a.minute, a.start, a.end)
     else:
-        test(a.minute, a.out, a.pm_fee)
+        test(a.minute, a.out, a.pm_fee, shift=a.shift)
 
 
 if __name__ == "__main__":
