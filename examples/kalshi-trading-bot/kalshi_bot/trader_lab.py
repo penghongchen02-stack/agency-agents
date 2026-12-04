@@ -33,6 +33,10 @@ TRADERS = {   # name -> wallet (from the reports' profile links)
     "RandomGameBet": "0x904ed7c7820a434ea9b11e7333ed69190d850bec",
     "ratue": "0x912a58103662ebe2e30328a305bc33131eca0f92",
     "vito3corleone": "0x34dd4a4b70eaf79a17878f7938263c801d4dfd83",
+    "ferrariChampions2026": "0xfe787d2da716d60e8acff57fb87eb13cd4d10319",
+    "BillBenter2026": "0x84ad9c5c547a82ec9a08547b94bd922446e5bfb7",
+    "humbleboy": "0x4b59e178095b9bb5ba97598244f2ca8b02fc3aa6",
+    "lbtrading": "0xa6db8383b756f1e58c504ff4179e19427dd73155",
     "HondaCivic": "0x15ceffed7bf820cd2d90f90ea24ae9909f5cd5fa",
 }
 KEEP = ("side", "token_id", "condition_id", "size", "price", "timestamp", "title", "slug", "event_slug", "outcome",
