@@ -92,6 +92,157 @@ def mid_before(m, ts, back=30):
     return None
 
 
+_BTC = None
+
+
+def btc():
+    global _BTC
+    if _BTC is None:
+        _BTC = {int(k): v for k, v in json.load(open("data/btc_1s.json")).items()}
+    return _BTC
+
+
+def spot(ts):
+    b = btc()
+    for t in range(ts, ts - 5, -1):
+        if t in b:
+            return b[t]
+    return None
+
+
+def sigma(ts, window=900):
+    """Per-second volatility of log returns over the previous 15 minutes."""
+    b = btc()
+    xs = [b[t] for t in range(ts - window, ts, 5) if t in b]
+    if len(xs) < 50:
+        return None
+    r = [math.log(xs[i + 1] / xs[i]) for i in range(len(xs) - 1)]
+    return math.sqrt(sum(x * x for x in r) / len(r) / 5)
+
+
+def fair_up(start, ts, sig, lag=1):
+    """Chance that Bitcoin ends the 5-minute window at or above where it started, seen `lag` seconds ago."""
+    s0, st = spot(start), spot(ts - lag)
+    left = start + 300 - (ts - lag)
+    if not s0 or not st or not sig or left <= 0:
+        return None
+    z = math.log(st / s0) / (sig * math.sqrt(left))
+    return 0.5 * (1 + math.erf(z / math.sqrt(2)))
+
+
+def study_fair(trader):
+    """Does the real bot buy below the Bitcoin-implied fair price? Does the market lag Bitcoin?"""
+    mine = defaultdict(list)
+    for t in load(trader):
+        if not t["taker"] and t["side"] == "BUY":
+            mine[t["slug"]].append(t)
+    their, tape_all, calib = [], [], defaultdict(lambda: [0, 0])
+    for d in tapes():
+        sig = sigma(d["start"])
+        if not sig:
+            continue
+        for sec in (60, 150, 240):
+            f = fair_up(d["start"], d["start"] + sec, sig)
+            if f is not None:
+                c = calib[min(int(f * 5), 4)]
+                c[0] += 1; c[1] += d["winner"] == 0
+        for t in mine.get(d["slug"], []):
+            f = fair_up(d["start"], t["timestamp"], sig)
+            if f is None:
+                continue
+            fs = f if t["outcome_index"] == 0 else 1 - f
+            their.append((fs - t["price"], t["size"]))
+        for ts, u, lift, size in reduce(d["tape"])[::7]:
+            f = fair_up(d["start"], ts, sig)
+            if f is not None and 20 <= ts - d["start"] <= 260:
+                # a maker resting on the other side of this print bought Up at u (if not lift) or Down at 1-u
+                tape_all.append(((f - u) if not lift else (u - f), size))
+    w = lambda v: sum(x * s for x, s in v) / sum(s for _, s in v) * 100
+    L = ["## Is the secret the live Bitcoin price?", "",
+         "Fair price = chance Bitcoin finishes the window above its start, from the Binance price one second earlier.", "",
+         "- Fair-price check against real outcomes (fair said -> Up actually won): "
+         + ", ".join(f"{k*20}-{k*20+20}% -> {v[1]/v[0]*100:.0f}%" for k, v in sorted(calib.items()) if v[0]),
+         f"- The real bot's fills: bought {w(their):+.2f}c below fair on average ({len(their):,} fills); "
+         f"{sum(x > 0 for x, _ in their)/len(their)*100:.0f}% of fills were below fair",
+         f"- A resting order hit by an average print in these markets: {w(tape_all):+.2f}c versus fair"]
+    print("\n".join(L))
+    return L
+
+
+def simulate_fair(d, m, cap, lot, t0, t1, lo, hi, strict, lag=1):
+    """Copy 2: rest an Up bid at fair-m and a Down bid at (1-fair)-m, fair from Bitcoin `lag` seconds ago."""
+    sig = sigma(d["start"])
+    up = dn = cost_up = cost_dn = 0.0
+    fills = []
+    cur, quote, used = None, None, [0.0, 0.0]
+    for ts, u, lift, size in reduce(d["tape"]):
+        sec = ts - d["start"]
+        if sec < t0 or sec > t1 or not sig:
+            continue
+        if ts != cur:
+            cur, used = ts, [0.0, 0.0]
+            f = fair_up(d["start"], ts, sig, lag)
+            quote = (round(f - m, 2), round(1 - f - m, 2)) if f is not None and lo <= f <= hi else None
+        if not quote:
+            continue
+        ub, db = quote
+        if not lift and up - dn < cap and used[0] < lot and ub > 0.01:
+            if (u < ub - 1e-9) if strict else (u <= ub + 1e-9):
+                f_ = min(size, lot - used[0])
+                up += f_; cost_up += f_ * ub; used[0] += f_
+                fills.append((ts, 0, ub, f_))
+        elif lift and dn - up < cap and used[1] < lot and db > 0.01:
+            if (1 - u < db - 1e-9) if strict else (1 - u <= db + 1e-9):
+                f_ = min(size, lot - used[1])
+                dn += f_; cost_dn += f_ * db; used[1] += f_
+                fills.append((ts, 1, db, f_))
+    pay = up if d["winner"] == 0 else dn
+    pairs = min(up, dn)
+    locked = pairs * (1 - (cost_up / up + cost_dn / dn)) if pairs > 0 else 0.0
+    return dict(cost=cost_up + cost_dn, pnl=pay - cost_up - cost_dn, fills=fills, pairs=pairs, locked=locked)
+
+
+def simulate_guard(d, h, m, cap, lot, t0, t1, lo, hi, strict, lag=1):
+    """Copy 3: sit h under the market like copy 1, but never bid above the Bitcoin fair price minus m.
+    When Bitcoin moves, the fair price moves first and the bid is pulled before the market catches up."""
+    sig = sigma(d["start"])
+    red = reduce(d["tape"])
+    mm = mids(red)
+    up = dn = cost_up = cost_dn = 0.0
+    fills = []
+    cur, quote, used = None, None, [0.0, 0.0]
+    for ts, u, lift, size in red:
+        sec = ts - d["start"]
+        if sec < t0 or sec > t1 or not sig:
+            continue
+        if ts != cur:
+            cur, used = ts, [0.0, 0.0]
+            q = mid_before(mm, ts, back=10)
+            f = fair_up(d["start"], ts, sig, lag)
+            quote = None
+            if q and f is not None and q[1] - q[0] <= 0.06:
+                mid = (q[0] + q[1]) / 2
+                if lo <= mid <= hi:
+                    quote = (round(min(mid - h, f - m), 2), round(min(1 - mid - h, 1 - f - m), 2))
+        if not quote:
+            continue
+        ub, db = quote
+        if not lift and up - dn < cap and used[0] < lot and ub > 0.01:
+            if (u < ub - 1e-9) if strict else (u <= ub + 1e-9):
+                f_ = min(size, lot - used[0])
+                up += f_; cost_up += f_ * ub; used[0] += f_
+                fills.append((ts, 0, ub, f_))
+        elif lift and dn - up < cap and used[1] < lot and db > 0.01:
+            if (1 - u < db - 1e-9) if strict else (1 - u <= db + 1e-9):
+                f_ = min(size, lot - used[1])
+                dn += f_; cost_dn += f_ * db; used[1] += f_
+                fills.append((ts, 1, db, f_))
+    pay = up if d["winner"] == 0 else dn
+    pairs = min(up, dn)
+    locked = pairs * (1 - (cost_up / up + cost_dn / dn)) if pairs > 0 else 0.0
+    return dict(cost=cost_up + cost_dn, pnl=pay - cost_up - cost_dn, fills=fills, pairs=pairs, locked=locked)
+
+
 def study(trader):
     """Where do the real bot's resting orders sit relative to the market, and what happens next?"""
     mine = defaultdict(list)
@@ -191,10 +342,10 @@ def replay(trader):
                 n += 1
         return n, cost, pnl
 
-    def run(sample, **kw):
+    def run(sample, sim=simulate, **kw):
         tot = dict(cost=0.0, pnl=0.0, fills=0, pairs=0.0, locked=0.0, per=[], match=0, theirs=0)
         for d in sample:
-            r = simulate(d, **kw)
+            r = sim(d, **kw)
             tot["cost"] += r["cost"]; tot["pnl"] += r["pnl"]; tot["fills"] += len(r["fills"])
             tot["pairs"] += r["pairs"]; tot["locked"] += r["locked"]; tot["per"].append(r["pnl"])
             ours = defaultdict(list)
@@ -239,6 +390,45 @@ def replay(trader):
         pc = (1 - r["locked"] / r["pairs"]) * 100 if r["pairs"] else 0
         L.append(f"| {label}: {kw['h']*100:.0f}c under, cap {kw['cap']} | {r['fills']:,} | ${r['cost']:,.0f} | ${r['pnl']:,.0f} | "
                  f"{r['pnl']/max(r['cost'],1)*100:+.2f}% | {r['t']:+.1f} | {pc:.1f}c | {r['match']/max(r['theirs'],1)*100:.0f}% |")
+    # ---- copy 2: quotes off the live Bitcoin price ----
+    if os.path.exists("data/btc_1s.json"):
+        L += [""] + study_fair(trader) + ["", "## Copy 2: quote off the Bitcoin fair price", "",
+              "| Sample | Bid this far under fair | Sees Bitcoin with delay | Queue | Fills | Spent | Profit | Return | t | Pair cost | Their fills we also got |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
+        g2 = []
+        for m in (0.01, 0.02, 0.03, 0.04, 0.06):
+            for lag in (1, 3):
+                for strict in (False, True):
+                    kw = dict(m=m, cap=60, lot=20, t0=20, t1=260, lo=0.08, hi=0.92, strict=strict, lag=lag)
+                    g2.append((run(fit, sim=simulate_fair, **kw), kw))
+        for lag in (1, 3):
+            for strict in (False, True):
+                r, kw = max((g for g in g2 if g[1]["lag"] == lag and g[1]["strict"] == strict), key=lambda g: g[0]["pnl"])
+                for label, sample in (("tune", None), ("CHECK", check)):
+                    rr = r if sample is None else run(sample, sim=simulate_fair, **kw)
+                    pc = (1 - rr["locked"] / rr["pairs"]) * 100 if rr["pairs"] else 0
+                    L.append(f"| {label} | {kw['m']*100:.0f}c | {lag}s | {'back' if strict else 'front'} | {rr['fills']:,} | ${rr['cost']:,.0f} | "
+                             f"${rr['pnl']:,.0f} | {rr['pnl']/max(rr['cost'],1)*100:+.2f}% | {rr['t']:+.1f} | {pc:.1f}c | "
+                             f"{rr['match']/max(rr['theirs'],1)*100:.0f}% |")
+        L += ["", "## Copy 3: sit under the market, but pull the bid when Bitcoin moves", "",
+              "| Sample | Under market | Under fair | Bitcoin delay | Queue | Fills | Spent | Profit | Return | t | Pair cost | Their fills we also got |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        g3 = []
+        for h in (0.01, 0.02):
+            for m in (0.0, 0.01, 0.02, 0.03):
+                for lag in (1, 2, 3):
+                    for strict in (False, True):
+                        kw = dict(h=h, m=m, cap=60, lot=20, t0=20, t1=260, lo=0.08, hi=0.92, strict=strict, lag=lag)
+                        g3.append((run(fit, sim=simulate_guard, **kw), kw))
+        for lag in (1, 2, 3):
+            for strict in (False, True):
+                r, kw = max((g for g in g3 if g[1]["lag"] == lag and g[1]["strict"] == strict), key=lambda g: g[0]["pnl"])
+                for label, sample in (("tune", None), ("CHECK", check)):
+                    rr = r if sample is None else run(sample, sim=simulate_guard, **kw)
+                    pc = (1 - rr["locked"] / rr["pairs"]) * 100 if rr["pairs"] else 0
+                    L.append(f"| {label} | {kw['h']*100:.0f}c | {kw['m']*100:.0f}c | {lag}s | {'back' if strict else 'front'} | {rr['fills']:,} | "
+                             f"${rr['cost']:,.0f} | ${rr['pnl']:,.0f} | {rr['pnl']/max(rr['cost'],1)*100:+.2f}% | {rr['t']:+.1f} | {pc:.1f}c | "
+                             f"{rr['match']/max(rr['theirs'],1)*100:.0f}% |")
     open("results/pairbot.md", "w").write("\n".join(L) + "\n")
     print("\n".join(L))
 
