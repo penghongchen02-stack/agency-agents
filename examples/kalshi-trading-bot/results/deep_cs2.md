@@ -50,26 +50,26 @@ Time between one buy and the next: same second 0%, 1-10s 18%, 10-60s 29%, 1-3 mi
 
 ## 6. The crowd on Polymarket (his last 160 map markets, every taker trade)
 
-- He is typically 6% of all taker volume in a market.
-- His price vs the last trade in the 30s before him: typical +1.0c (paid 2c+ more than the last trade 29% of the time, 2c+ less 0%).
+- He is typically 7% of all taker volume in a market.
+- His price vs the last trade in the 30s before him: typical +1.0c (paid 2c+ more than the last trade 28% of the time, 2c+ less 3%).
 
-Other wallets trading the same direction within 10 seconds of his 43 bursts:
+Other wallets trading the same direction within 10 seconds of his 2,847 bursts:
 
 | Wallet | Total taker volume in these markets | Times with him | Same direction | Usually before him | Same second | After him |
 |---|---|---|---|---|---|---|
-| BackTestNeverAgain | $527 | 68 | 60% | 2 | 3 | 5 |
-| 0x2a9557920e08d132cd8bBFBCac8eB78F1ab42D3e-1775325101698 | $24 | 21 | 95% | 0 | 0 | 17 |
-| 0x1E3bB7DEf89B002D45FD86D37F35918c2618e232-1747406253166 | $692 | 19 | 100% | 0 | 0 | 17 |
-| 0xD9E0AACa471f48F91A26E8669A805f2 | $17,154 | 17 | 88% | 3 | 2 | 6 |
-| 0xB8eE94bD599A92D4747DdA5f3bc6D2B243349e81-1765943326811 | $230 | 15 | 73% | 0 | 4 | 4 |
-| TommyLeePeeca | $2,943 | 14 | 86% | 3 | 4 | 1 |
-| Absing | $300 | 14 | 79% | 0 | 2 | 9 |
-| MaxFomo | $300 | 14 | 79% | 0 | 2 | 9 |
-| Donkoo | $286 | 13 | 85% | 0 | 3 | 7 |
-| 0xf4fa5f83 | $57 | 13 | 23% | 0 | 0 | 3 |
-| 9969639 | $12,448 | 13 | 31% | 0 | 2 | 2 |
-| grandculp | $477 | 11 | 100% | 0 | 4 | 2 |
-| PLEASEGOGOGO | $1,277 | 10 | 60% | 2 | 0 | 3 |
-| yanchao544 | $80 | 9 | 33% | 0 | 0 | 1 |
-| rookie3 | $8,952 | 8 | 25% | 1 | 0 | 1 |
+| 0x1E3bB7DEf89B002D45FD86D37F35918c2618e232-1747406253166 | $73,815 | 837 | 97% | 13 | 8 | 720 |
+| TommyLeePeeca | $214,512 | 830 | 75% | 87 | 329 | 115 |
+| 0xD9E0AACa471f48F91A26E8669A805f2 | $352,483 | 806 | 76% | 79 | 78 | 237 |
+| Jimmyman132 | $163,772 | 452 | 83% | 42 | 89 | 71 |
+| radiantbadger | $2,718 | 439 | 97% | 1 | 121 | 266 |
+| 9969639 | $369,092 | 297 | 26% | 17 | 5 | 35 |
+| redvinny | $1,464,613 | 296 | 34% | 40 | 0 | 21 |
+| RN1 | $529,164 | 295 | 59% | 21 | 27 | 58 |
+| sajat6mm | $13,329 | 290 | 82% | 42 | 82 | 57 |
+| ferdinand2 | $3,519 | 279 | 58% | 21 | 2 | 77 |
+| Donkoo | $31,557 | 263 | 62% | 22 | 56 | 73 |
+| MaxFomo | $30,638 | 263 | 62% | 18 | 57 | 79 |
+| Absing | $31,217 | 262 | 63% | 19 | 68 | 72 |
+| 0x93078B5DD1C34D0F288d2F51B23f1347520D9dA3-1775700757892 | $7,418 | 260 | 68% | 15 | 25 | 82 |
+| 0x9e3ed7b661a903fc97afcf49e0f014ebe869f882-1783406009396 | $276,736 | 229 | 45% | 36 | 9 | 51 |
 
