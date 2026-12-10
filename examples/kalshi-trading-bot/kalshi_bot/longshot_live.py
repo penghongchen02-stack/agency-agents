@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from .client import KalshiClient
 from .fees import taker_fee_per_contract as fee
 
-STATE, REPORT = "results/longshot_live_state.json", "results/longshot_live.md"
+STATE, REPORT = "data/longshot_live_state.json", "data/longshot_live.md"   # git-ignored; copy into results/ to save a snapshot
 
 
 def now():
