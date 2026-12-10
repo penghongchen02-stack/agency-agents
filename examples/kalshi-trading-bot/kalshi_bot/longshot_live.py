@@ -23,6 +23,7 @@ from .client import KalshiClient
 from .fees import taker_fee_per_contract as fee
 
 STATE, REPORT = "data/longshot_live_state.json", "data/longshot_live.md"   # git-ignored; copy into results/ to save a snapshot
+PLAN = "longshot"
 
 
 def now():
@@ -37,12 +38,16 @@ def scan(c, st, live_broker=None):
         for m in d.get("markets", []):
             if float(m.get("volume_fp") or 0) < 1000 or m.get("market_type", "binary") != "binary":
                 continue
-            for side in ("yes", "no"):
+            for side in (("no",) if PLAN == "no" else ("yes", "no")):
                 try:
                     p = float(m.get(f"{side}_ask_dollars") or 0)
                 except ValueError:
                     continue
-                if 0.01 <= p <= 0.10:
+                if PLAN == "no":
+                    if not 0.01 <= p <= 0.99:
+                        continue
+                    band, stake = "any", 0.25
+                elif 0.01 <= p <= 0.10:
                     band, stake = "1-10c", 0.25
                 elif 0.10 < p <= 0.20:
                     band, stake = "10-20c", 0.50
@@ -52,7 +57,7 @@ def scan(c, st, live_broker=None):
                 if key in st["bets"]:
                     continue
                 cost = p + fee(p, 1.0)
-                n = max(1, int(stake // cost))
+                n = round(stake / cost, 4) if PLAN == "no" else max(1, int(stake // cost))   # NO plan: exactly $0.25 (fractional contracts)
                 if live_broker is not None:
                     n = live_broker.buy(m["ticker"], side, n, p, {"band": band})
                     if not n:
@@ -88,7 +93,7 @@ def report(st, mode):
     cat = lambda b: b["ticker"].split("-")[0]
     done = [b for b in st["bets"].values() if b["result"] is not None]
     openb = [b for b in st["bets"].values() if b["result"] is None]
-    L = [f"# Longshot plan, live run ({mode})", "", f"Started {st['started']} UTC. Updated {now()} UTC. Scans: {st['scans']}.", "",
+    L = [f"# {'Buy NO on everything' if PLAN == 'no' else 'Longshot plan'}, live run ({mode})", "", f"Started {st['started']} UTC. Updated {now()} UTC. Scans: {st['scans']}.", "",
          f"- Bets placed: {len(st['bets']):,} (${sum(b['cost'] for b in st['bets'].values()):,.2f})",
          f"- Still open: {len(openb):,} (${sum(b['cost'] for b in openb):,.2f})",
          f"- Finished: {len(done):,}, staked ${sum(b['cost'] for b in done):,.2f}, won {sum(b['pnl'] > 0 for b in done):,}, "
@@ -109,7 +114,12 @@ def main():
     ap.add_argument("--live", action="store_true", help="place real orders")
     ap.add_argument("--interval", type=int, default=300)
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--plan", choices=("longshot", "no"), default="longshot", help="no = $0.25 on NO in every live market")
     a = ap.parse_args()
+    global PLAN, STATE, REPORT
+    PLAN = a.plan
+    if PLAN == "no":
+        STATE, REPORT = "data/no_live_state.json", "data/no_live.md"
     c = KalshiClient(min_interval=0.3)
     broker = None
     if a.live:
